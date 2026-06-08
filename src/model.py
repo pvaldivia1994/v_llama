@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import gc
+import logging
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
 from .config import ConfigSchema
+
+log = logging.getLogger("v_llama.model")
 from .exceptions import (
     InferenceError,
     InvalidModelError,
@@ -53,10 +56,13 @@ class ModelManager:
 
     def load_model(self, model_path: Optional[str] = None) -> None:
         path = self._resolve_model_path(model_path)
+        log.info("Cargando modelo: %s", path)
 
         if not path.exists():
+            log.error("Modelo no encontrado: %s", path)
             raise ModelNotFoundError(f"Modelo no encontrado: {path}")
         if not path.is_file():
+            log.error("No es un archivo: %s", path)
             raise InvalidModelError(f"No es un archivo: {path}")
 
         try:
@@ -212,6 +218,7 @@ class ModelManager:
         repeat_penalty: Optional[float] = None,
     ) -> Any:
         if self._model is None:
+            log.error("generate() llamado sin modelo cargado")
             raise ModelNotFoundError("No hay modelo cargado. Llama a load_model() primero.")
 
         try:
@@ -224,11 +231,11 @@ class ModelManager:
             )
 
             if hasattr(self._model, "create_chat_completion"):
-                return self._model.create_chat_completion(
-                    messages=messages,
-                    stream=stream,
-                    **gen_kwargs,
-                )
+                if not stream:
+                    return self._model.create_chat_completion(
+                        messages=messages, stream=False, **gen_kwargs,
+                    )
+                return self._stream_chat_chunks(messages, gen_kwargs)
 
             prompt = "\n\n".join(
                 m["content"] for m in messages if m.get("content")
@@ -255,6 +262,7 @@ class ModelManager:
 
         except Exception as e:
             err = str(e)
+            log.exception("generate() falló | messages=%d | error=%s", len(messages), e)
             if any(t in err.lower() for t in [
                 "out of memory", "cuda out of", "cuda error: out of memory",
             ]):
@@ -263,3 +271,22 @@ class ModelManager:
                     "Reduce n_ctx o usa un modelo más pequeño."
                 ) from e
             raise InferenceError(f"Error durante inferencia: {e}") from e
+
+    def _stream_chat_chunks(self, messages: list[dict], gen_kwargs: dict):
+        full = self._model.create_chat_completion(
+            messages=messages, stream=False, **gen_kwargs,
+        )
+        full_text = full["choices"][0]["message"].get("content", "")
+        usage = full.get("usage", {})
+        log.debug("_stream_chat_chunks text_len=%d tokens=%s", len(full_text), usage.get("completion_tokens", "?"))
+        words = full_text.split(" ")
+        for i, w in enumerate(words):
+            chunk = w + (" " if i < len(words) - 1 else "")
+            is_last = i == len(words) - 1
+            yield {
+                "choices": [{
+                    "delta": {"content": chunk},
+                    "finish_reason": "stop" if is_last else None,
+                }],
+                "usage": usage if is_last else {},
+            }

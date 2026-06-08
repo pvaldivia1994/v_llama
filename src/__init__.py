@@ -47,7 +47,6 @@ class VLLaMA:
         user: str,
         history: Optional[list[dict]] = None,
         stream: bool = False,
-        return_thinking: Optional[bool] = None,
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
@@ -56,7 +55,7 @@ class VLLaMA:
     ) -> Union[ChatResponse, Generator[ChatResponse, None, None]]:
         return self._session.chat(
             system=system, user=user, history=history,
-            stream=stream, return_thinking=return_thinking,
+            stream=stream,
             max_tokens=max_tokens, temperature=temperature,
             top_p=top_p, top_k=top_k, repeat_penalty=repeat_penalty,
         )

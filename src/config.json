@@ -7,10 +7,9 @@
   "threads": 8,
   "flash_attn": true,
   "temperature": 0.75,
-  "top_p": 0.9,
-  "top_k": 40,
+  "top_p": 1.0,
+  "top_k": 50,
   "repeat_penalty": 1.15,
   "max_tokens": 2048,
-  "seed": -1,
-  "show_thinking": true
+  "seed": -1
 }

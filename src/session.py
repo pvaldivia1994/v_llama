@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import re
+import logging
 import time
 from typing import Any, Generator, Optional, Union
 
@@ -8,6 +8,8 @@ from .config import ConfigSchema
 from .memory import ChatResponse
 from .model import ModelManager
 from .utils import TokenCounter
+
+log = logging.getLogger("v_llama.session")
 
 
 class Session:
@@ -40,7 +42,6 @@ class Session:
         user: str,
         history: Optional[list[dict]] = None,
         stream: bool = False,
-        return_thinking: Optional[bool] = None,
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
@@ -48,16 +49,15 @@ class Session:
         repeat_penalty: Optional[float] = None,
     ) -> Union[ChatResponse, Generator[ChatResponse, None, None]]:
         if not user or not user.strip():
+            log.warning("chat() llamado con prompt vacío")
             return ChatResponse(
                 content="", success=False,
                 error="El prompt no puede estar vacío.",
                 finish_reason="error",
             )
 
-        if return_thinking is None:
-            return_thinking = self._config.show_thinking
-
         if self._model_manager is None:
+            log.error("chat() llamado sin modelo cargado")
             return ChatResponse(
                 content="", success=False,
                 error="No hay modelo cargado.",
@@ -97,8 +97,8 @@ class Session:
         )
 
         if stream:
-            return self._chat_stream(messages, return_thinking, base, **kwargs)
-        return self._chat_sync(messages, return_thinking, base, **kwargs)
+            return self._chat_stream(messages, base, **kwargs)
+        return self._chat_sync(messages, base, **kwargs)
 
     def _enrich(
         self, cr: ChatResponse, prompt_tokens: int, completion_tokens: int
@@ -117,7 +117,7 @@ class Session:
         return cr
 
     def _chat_sync(
-        self, messages: list[dict], return_thinking: bool,
+        self, messages: list[dict],
         base: dict, **gen_kwargs
     ) -> ChatResponse:
         try:
@@ -127,44 +127,32 @@ class Session:
 
             choice = result["choices"][0]
             msg = choice["message"]
-            finish = choice.get("finish_reason", "")
-            response_text = msg.get("content") or ""
+            finish = choice.get("finish_reason", "") or ""
+            content = msg.get("content") or ""
 
-            thinking = msg.get("reasoning_content") or ""
-            content = response_text
-
-            m = re.search(r"<think>(.*?)</think>", content, re.DOTALL)
-            if m:
-                if m.group(1).strip():
-                    thinking = m.group(1).strip()
-                content = content.replace(m.group(0), "", 1).strip()
-
-            u = re.search(r"<think>", content)
-            if u:
-                content = content[:u.start()].strip()
-
-            if not return_thinking:
-                thinking = ""
+            if not content:
+                log.warning("Respuesta vacía del modelo | finish=%r", finish)
 
             usage = result.get("usage", {})
             pt = usage.get("prompt_tokens", 0) or self._token_counter.count_messages(messages)
             ct = usage.get("completion_tokens", 0) or self._token_counter.count(content)
 
             cr = ChatResponse(
-                content=content, thinking=thinking,
+                content=content,
                 finish_reason=finish,
                 **base,
             )
             return self._enrich(cr, pt, ct)
 
         except Exception as e:
+            log.exception("_chat_sync falló | messages=%d | error=%s", len(messages), e)
             return ChatResponse(
                 content="", success=False, error=str(e),
                 finish_reason="error",
             )
 
     def _chat_stream(
-        self, messages: list[dict], return_thinking: bool,
+        self, messages: list[dict],
         base: dict, **gen_kwargs
     ) -> Generator[ChatResponse, None, None]:
         try:
@@ -172,9 +160,6 @@ class Session:
                 messages=messages, stream=True, **gen_kwargs,
             )
 
-            mode = "content"
-            buf = ""
-            col_thinking = ""
             col_content = ""
             pt = 0
             ct = 0
@@ -188,74 +173,14 @@ class Session:
                 choices = chunk.get("choices", [])
                 if not choices:
                     continue
+
                 delta = choices[0].get("delta", {})
-                delta_content = delta.get("content") or ""
-                reasoning = delta.get("reasoning_content") or ""
-
-                if not delta_content:
-                    delta_content = choices[0].get("text", "") or ""
-
-                if reasoning:
-                    if return_thinking:
-                        yield ChatResponse(thinking=reasoning)
+                text = delta.get("content") or choices[0].get("text", "") or ""
+                if not text:
                     continue
 
-                if not delta_content:
-                    continue
-
-                buf += delta_content
-
-                while True:
-                    if mode == "content":
-                        idx = buf.find("<think>")
-                        if idx == -1:
-                            oc = buf.rfind("<")
-                            if oc != -1 and "<think>".startswith(buf[oc:]):
-                                if buf[:oc]:
-                                    col_content += buf[:oc]
-                                    yield ChatResponse(content=buf[:oc])
-                                buf = buf[oc:]
-                            else:
-                                col_content += buf
-                                yield ChatResponse(content=buf)
-                                buf = ""
-                            break
-                        if buf[:idx]:
-                            col_content += buf[:idx]
-                            yield ChatResponse(content=buf[:idx])
-                        buf = buf[idx + 7:]
-                        mode = "thinking"
-                    else:
-                        idx = buf.find("</think>")
-                        if idx == -1:
-                            cc = buf.rfind("<")
-                            if cc != -1 and "</think>".startswith(buf[cc:]):
-                                if buf[:cc]:
-                                    col_thinking += buf[:cc]
-                                    if return_thinking:
-                                        yield ChatResponse(thinking=buf[:cc])
-                                buf = buf[cc:]
-                            else:
-                                col_thinking += buf
-                                if return_thinking:
-                                    yield ChatResponse(thinking=buf)
-                                buf = ""
-                            break
-                        if buf[:idx]:
-                            col_thinking += buf[:idx]
-                            if return_thinking:
-                                yield ChatResponse(thinking=buf[:idx])
-                        buf = buf[idx + 8:]
-                        mode = "content"
-
-            if buf:
-                if mode == "thinking":
-                    col_thinking += buf
-                    if return_thinking:
-                        yield ChatResponse(thinking=buf)
-                else:
-                    col_content += buf
-                    yield ChatResponse(content=buf)
+                col_content += text
+                yield ChatResponse(content=text)
 
             pt = pt or self._token_counter.count_messages(messages)
             ct = ct or self._token_counter.count(col_content)
@@ -263,6 +188,7 @@ class Session:
             yield self._enrich(cr, pt, ct)
 
         except Exception as e:
+            log.exception("_chat_stream falló | messages=%d | error=%s", len(messages), e)
             yield ChatResponse(
                 content="", success=False, error=str(e),
                 finish_reason="error",

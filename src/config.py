@@ -18,12 +18,11 @@ class ConfigSchema:
     threads: int = 8
     flash_attn: bool = True
     temperature: float = 0.75
-    top_p: float = 0.9
-    top_k: int = 40
+    top_p: float = 1.0
+    top_k: int = 50
     repeat_penalty: float = 1.15
     max_tokens: int = 2048
     seed: int = -1
-    show_thinking: bool = True
 
 
 class ConfigManager:

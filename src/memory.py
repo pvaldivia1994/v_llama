@@ -6,7 +6,6 @@ from dataclasses import dataclass
 @dataclass
 class ChatResponse:
     content: str = ""
-    thinking: str = ""
     finish_reason: str = ""
     success: bool = True
     error: str = ""
