@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "v_llama"
+version = "0.2.0"
+description = "Minimal chat interface for GGUF LLMs via llama-cpp-python"
+requires-python = ">=3.11"
+license = "MIT"
+keywords = ["llama", "gguf", "llm", "chat", "llama-cpp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "llama-cpp-python>=0.2.0,<0.4.0",
+]
+
+[tool.setuptools]
+packages = ["v_llama"]
+package-dir = {"v_llama" = "src"}
+
+[tool.setuptools.package-data]
+v_llama = ["*.json"]

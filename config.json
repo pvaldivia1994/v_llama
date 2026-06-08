@@ -1,0 +1,16 @@
+{
+  "models_directory": "C:/_IA/_llama_models",
+  "default_model": "Qwen3-8B-Q4_K_M.gguf",
+  "n_ctx": 4096,
+  "n_batch": 512,
+  "gpu_layers": -1,
+  "threads": 8,
+  "flash_attn": true,
+  "temperature": 0.75,
+  "top_p": 0.9,
+  "top_k": 40,
+  "repeat_penalty": 1.15,
+  "max_tokens": 2048,
+  "seed": -1,
+  "show_thinking": true
+}
