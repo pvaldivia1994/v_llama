@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+import llama_cpp.llama_chat_format as llama_chat_format
+
 from .config import ConfigSchema
 
 log = logging.getLogger("v_llama.model")
@@ -235,7 +237,7 @@ class ModelManager:
                     return self._model.create_chat_completion(
                         messages=messages, stream=False, **gen_kwargs,
                     )
-                return self._stream_chat_chunks(messages, gen_kwargs)
+                return self._stream_native_chat_completion(messages, gen_kwargs)
 
             prompt = "\n\n".join(
                 m["content"] for m in messages if m.get("content")
@@ -272,21 +274,67 @@ class ModelManager:
                 ) from e
             raise InferenceError(f"Error durante inferencia: {e}") from e
 
-    def _stream_chat_chunks(self, messages: list[dict], gen_kwargs: dict):
-        full = self._model.create_chat_completion(
-            messages=messages, stream=False, **gen_kwargs,
+    def _get_stream_fallback_handler(self):
+        handler = getattr(self._model, "chat_handler", None)
+        if handler is not None:
+            return handler
+
+        chat_format = getattr(self._model, "chat_format", None)
+        if isinstance(chat_format, str) and chat_format:
+            try:
+                return llama_chat_format.get_chat_completion_handler(chat_format)
+            except Exception:
+                log.debug("No se pudo resolver chat handler para %s", chat_format, exc_info=True)
+
+        return None
+
+    def _stream_native_chat_completion(self, messages: list[dict], gen_kwargs: dict):
+        stream = self._model.create_chat_completion(
+            messages=messages,
+            stream=True,
+            **gen_kwargs,
         )
-        full_text = full["choices"][0]["message"].get("content", "")
-        usage = full.get("usage", {})
-        log.debug("_stream_chat_chunks text_len=%d tokens=%s", len(full_text), usage.get("completion_tokens", "?"))
-        words = full_text.split(" ")
-        for i, w in enumerate(words):
-            chunk = w + (" " if i < len(words) - 1 else "")
-            is_last = i == len(words) - 1
-            yield {
-                "choices": [{
-                    "delta": {"content": chunk},
-                    "finish_reason": "stop" if is_last else None,
-                }],
-                "usage": usage if is_last else {},
-            }
+
+        yielded_text = False
+        try:
+            for chunk in stream:
+                if self._extract_stream_text(chunk):
+                    yielded_text = True
+                yield chunk
+        except Exception as native_error:
+            if yielded_text:
+                raise
+            log.warning(
+                "native chat stream failed before yielding text; retrying with chat handler | error=%s",
+                native_error,
+            )
+        else:
+            if yielded_text:
+                return
+            log.warning("native chat stream yielded no text; retrying with chat handler")
+
+        fallback_handler = self._get_stream_fallback_handler()
+        if fallback_handler is None:
+            raise InferenceError("No se pudo resolver un chat handler para streaming.")
+
+        fallback_stream = fallback_handler(
+            llama=self._model,
+            messages=messages,
+            stream=True,
+            **gen_kwargs,
+        )
+        for chunk in fallback_stream:
+            yield chunk
+
+    @staticmethod
+    def _extract_stream_text(chunk: Any) -> str:
+        if not isinstance(chunk, dict):
+            return ""
+
+        choices = chunk.get("choices", [])
+        if not choices:
+            return ""
+
+        choice = choices[0] or {}
+        delta = choice.get("delta", {}) or {}
+        return delta.get("content") or choice.get("text", "") or ""

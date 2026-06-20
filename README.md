@@ -127,9 +127,9 @@ Default config file: `src/config.json`. Pass a custom path with `VLLaMA(config_p
 
 ## Known issues
 
-### Gemma 3 streaming with llama-cpp-python 0.3.23
+### Gemma 3 streaming fallback
 
-`create_chat_completion(stream=True)` returns an empty response for Gemma 3 models. The library detects this and falls back to a non-streaming call, splitting the output into word-level chunks to simulate streaming. No action required.
+If `create_chat_completion(stream=True)` yields no text chunks for a model, the library retries with the active chat handler from `llama_cpp`, which keeps the response in a real chunked stream instead of rebuilding it later on the client side.
 
 ### Raw `<think>` output
 
